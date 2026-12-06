@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>扫码访问 — 以太坊存证合约收藏夹</title>
+<style>
+  :root{
+    --bg:#0b0e14; --card:#111827; --line:#2a3655; --txt:#f0f4fa;
+    --sub:#94a3b8; --accent:#3b82f6; --ok:#22c55e; --warn:#f59e0b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{
+    min-height:100vh;display:flex;align-items:center;justify-content:center;
+    padding:24px;
+    background:radial-gradient(circle at 30% 15%,#1a2236,#0b0e14 70%);
+    color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+  }
+  .card{
+    background:var(--card);border:1px solid var(--line);border-radius:22px;
+    padding:30px 28px;text-align:center;width:100%;max-width:420px;
+    box-shadow:0 24px 70px rgba(0,0,0,.55);
+  }
+  .logo{
+    width:52px;height:52px;border-radius:14px;margin:0 auto 14px;
+    background:linear-gradient(135deg,#627eea,#8b5cf6);
+    display:flex;align-items:center;justify-content:center;font-size:26px;
+  }
+  h1{font-size:19px;font-weight:700;margin-bottom:6px;}
+  .sub{font-size:12.5px;color:var(--sub);margin-bottom:20px;line-height:1.5;}
+  .qrbox{
+    background:#fff;padding:14px;border-radius:16px;display:inline-block;
+    box-shadow:0 8px 24px rgba(0,0,0,.35);
+  }
+  .qrbox img{display:block;width:min(66vw,300px);height:min(66vw,300px);}
+  .url{
+    margin-top:16px;font-family:ui-monospace,Menlo,Consolas,monospace;
+    font-size:12px;color:var(--accent);word-break:break-all;
+    background:var(--bg);border:1px solid var(--line);border-radius:10px;
+    padding:10px 12px;
+  }
+  .badge{
+    display:inline-flex;align-items:center;gap:6px;margin-top:14px;
+    padding:6px 12px;border-radius:20px;font-size:12px;font-weight:600;
+    color:var(--ok);background:rgba(34,197,94,.12);
+    border:1px solid rgba(34,197,94,.3);
+  }
+  .steps{
+    margin-top:18px;text-align:left;font-size:13px;color:var(--sub);
+    line-height:1.9;background:var(--bg);border:1px solid var(--line);
+    border-radius:12px;padding:14px 16px;
+  }
+  .steps .h{color:var(--txt);font-weight:700;font-size:13px;margin-bottom:8px;}
+  .steps b{color:var(--txt);}
+  .steps .num{
+    display:inline-flex;align-items:center;justify-content:center;
+    width:18px;height:18px;border-radius:50%;background:var(--accent);
+    color:#fff;font-size:11px;font-weight:700;margin-right:6px;
+  }
+  .warn{
+    margin-top:14px;font-size:12px;color:var(--warn);line-height:1.7;
+    background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.25);
+    border-radius:10px;padding:10px 14px;text-align:left;
+  }
+  .foot{margin-top:16px;font-size:11px;color:#64748b;}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">⛓</div>
+    <h1>以太坊存证合约收藏夹</h1>
+    <div class="sub">用手机相机 / 微信「扫一扫」，直接打开 DApp</div>
+
+    <div class="qrbox">
+      <img src="ethereum-notary-qr.png" alt="扫码访问二维码">
+    </div>
+
+    <div class="url">https://zrxh2013.github.io/ethereum-notary/</div>
+    <div class="badge">✅ GitHub Pages · 永久有效</div>
+
+    <div class="steps">
+      <div class="h">使用步骤</div>
+      <div><span class="num">1</span>用手机相机或微信扫一扫，打开上方的存证页面</div>
+      <div><span class="num">2</span>点「连接钱包」；需在 <b>MetaMask / Trust Wallet</b> 等支持 DApp 的钱包内置浏览器中打开</div>
+      <div><span class="num">3</span>先在 Remix 部署 <b>EthereumNotary.sol</b> 合约，把合约地址填入页面</div>
+      <div><span class="num">4</span>输入数据哈希 →「提交链上存证」，即可永久记录到区块链</div>
+    </div>
+
+    <div class="warn">
+      ⚠️ 安全提示：连接钱包与提交存证会产生链上交易（需 Gas 手续费）。
+      请勿向任何不明合约地址直接转账，避免资产损失。
+    </div>
+
+    <div class="foot">页面源码开源 · 部署于 GitHub Pages</div>
+  </div>
+</body>
+</html>
