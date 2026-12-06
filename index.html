@@ -333,11 +333,21 @@
     <!-- 合约代码 -->
     <div class="panel" id="panel-deploy">
       <div class="card">
-        <div class="card-title">📄 EthereumNotary.sol</div>
+        <div class="card-title">📄 EthereumNotary.sol（以太坊 / EVM）</div>
         <p style="color:var(--text-secondary); font-size:13px; margin-bottom:12px;">
           以下是完整合约源码。你可以复制到 <a href="https://remix.ethereum.org" target="_blank" style="color:var(--accent)">Remix</a> 进行编译并部署到以太坊或任意 EVM 兼容链。
         </p>
+        <button class="btn btn-sm btn-secondary" onclick="app.copyCode('codeBlock')" style="margin-bottom:10px;">📋 复制源码</button>
         <div class="code-block" id="codeBlock"></div>
+      </div>
+      <div class="card">
+        <div class="card-title">📄 TronNotary.sol（波场 / TRON TVM）</div>
+        <p style="color:var(--text-secondary); font-size:13px; margin-bottom:12px;">
+          复制到 <a href="https://ide.tron.network" target="_blank" style="color:var(--accent)">TronIDE</a>（波场版 Remix）编译，编译器选 <b>0.8.19</b>，部署到 TRON 主网 / 测试网（Nile、Shasta）。
+          其 <b>storeHash</b> 接口与以太坊版一致，部署后把地址填入「波场链存证」页即可直接调用。
+        </p>
+        <button class="btn btn-sm btn-secondary" onclick="app.copyCode('codeBlockTron')" style="margin-bottom:10px;">📋 复制源码</button>
+        <div class="code-block" id="codeBlockTron"></div>
       </div>
     </div>
   </div>
@@ -361,6 +371,61 @@
 pragma solidity ^0.8.19;
 
 contract EthereumNotary {
+    struct Record {
+        address owner;
+        uint256 timestamp;
+        string metadata;
+    }
+
+    mapping(string => Record) public records;
+    mapping(address => string[]) public ownerHashes;
+    uint256 public totalRecords;
+    address public owner;
+
+    event HashStored(string indexed hash, address indexed owner, uint256 timestamp, string metadata);
+
+    constructor() {
+        owner = msg.sender;
+    }
+
+    function storeHash(string calldata _hash, string calldata _metadata) external {
+        require(bytes(_hash).length > 0, "Hash cannot be empty");
+        require(records[_hash].timestamp == 0, "Hash already exists");
+        records[_hash] = Record(msg.sender, block.timestamp, _metadata);
+        ownerHashes[msg.sender].push(_hash);
+        totalRecords++;
+        emit HashStored(_hash, msg.sender, block.timestamp, _metadata);
+    }
+
+    function verifyHash(string calldata _hash) external view returns (bool exists, address recordOwner, uint256 recordTime) {
+        Record memory r = records[_hash];
+        exists = r.timestamp > 0;
+        recordOwner = r.owner;
+        recordTime = r.timestamp;
+    }
+
+    function getRecord(string calldata _hash) external view returns (Record memory) {
+        require(records[_hash].timestamp > 0, "Hash not found");
+        return records[_hash];
+    }
+
+    function getMyHashes() external view returns (string[] memory) {
+        return ownerHashes[msg.sender];
+    }
+
+    function getHashesByOwner(address _addr) external view returns (string[] memory) {
+        return ownerHashes[_addr];
+    }
+}`;
+
+    const CONTRACT_CODE_TRON = `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.19;
+
+// TronNotary —— 波场（TRON TVM）链上存证合约
+// 部署：TronIDE（https://ide.tron.network）→ 编译器 0.8.19 → 部署到 TRON 主网/测试网
+// storeHash / verifyHash 接口与以太坊版一致，可直接配合本 DApp 的「存到波场合约」使用
+
+contract TronNotary {
     struct Record {
         address owner;
         uint256 timestamp;
@@ -461,6 +526,8 @@ contract EthereumNotary {
         this.account = null;
         this.favorites = JSON.parse(localStorage.getItem('notaryFavorites') || '[]');
         document.getElementById('codeBlock').textContent = CONTRACT_CODE;
+        const cbTron = document.getElementById('codeBlockTron');
+        if (cbTron) cbTron.textContent = CONTRACT_CODE_TRON;
         this.renderFavorites();
         this.updateFavLists();
       }
@@ -810,6 +877,13 @@ contract EthereumNotary {
         badge.textContent = '✅ ' + addr.slice(0, 6) + '...' + addr.slice(-4);
         badge.classList.add('connected');
         this.showToast('波场钱包已连接');
+      }
+      copyCode(id) {
+        const el = document.getElementById(id);
+        if (!el || !el.textContent) { this.showToast('源码为空', 'error'); return; }
+        if (navigator.clipboard) {
+          navigator.clipboard.writeText(el.textContent).then(() => this.showToast('已复制源码')).catch(() => this.showToast('复制失败', 'error'));
+        } else { this.showToast('当前环境不支持复制', 'error'); }
       }
       copyEvidenceHash() {
         const v = this.evidenceHash || document.getElementById('evidenceHash').value;
