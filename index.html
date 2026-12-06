@@ -193,6 +193,7 @@
       <button class="tab" onclick="app.switchTab('verify')">🔍 验证哈希</button>
       <button class="tab" onclick="app.switchTab('records')">📋 我的存证</button>
       <button class="tab" onclick="app.switchTab('favorites')">⭐ 合约收藏夹</button>
+      <button class="tab" onclick="app.switchTab('tron')">🌐 波场链存证</button>
       <button class="tab" onclick="app.switchTab('deploy')">🚀 合约代码</button>
     </div>
 
@@ -283,6 +284,52 @@
       </div>
     </div>
 
+    <!-- 波场链存证 -->
+    <div class="panel" id="panel-tron">
+      <div class="card">
+        <div class="card-title">🌐 查询波场链交易</div>
+        <div class="form-group">
+          <label>波场（TRON）交易哈希</label>
+          <input type="text" id="tronTxHash" placeholder="输入 64 位 TRON 交易哈希，例如 25f0331d...">
+        </div>
+        <button class="btn btn-primary" onclick="app.queryTronTx()">🔎 查询交易</button>
+        <div id="tronTxResult"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">🔐 生成证据哈希并存证</div>
+        <div class="form-group">
+          <label>证据哈希（SHA-256 交易记录指纹）</label>
+          <input type="text" id="evidenceHash" placeholder="查询交易后自动生成" readonly>
+        </div>
+        <div class="form-group">
+          <label>备注 / 元数据（可选）</label>
+          <input type="text" id="tronMeta" placeholder="例如：2026-11 收款凭证">
+        </div>
+        <div class="contract-select">
+          <div class="form-group" style="flex:1">
+            <label>波场存证合约地址（T... 需 TronLink）</label>
+            <input type="text" id="tronContract" placeholder="TRON 合约地址">
+          </div>
+          <span class="network-badge" id="tronWalletBadge">波场未连接</span>
+        </div>
+        <div class="form-group" style="margin-top:8px">
+          <label>以太坊存证合约地址（0x... 需 MetaMask）</label>
+          <input type="text" id="tronEvmContract" placeholder="EVM 合约地址">
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:14px;">
+          <button class="btn btn-secondary" onclick="app.connectTron()">🔗 连接波场钱包</button>
+          <button class="btn btn-secondary" onclick="app.copyEvidenceHash()">📋 复制证据哈希</button>
+          <button class="btn btn-success" onclick="app.storeEvidenceOnTron()">🌐 存到波场合约</button>
+          <button class="btn btn-primary" onclick="app.storeEvidenceOnEVM()">💾 存到以太坊合约</button>
+        </div>
+        <div id="tronStoreResult"></div>
+        <div class="result-box" style="margin-top:12px; color:var(--text-secondary); font-size:12px;">
+          说明：查询通过 TronGrid 公共接口获取真实链上记录，把交易关键字段（哈希、区块、时间、收发地址、金额、状态）拼成证据 JSON，再计算 SHA-256 指纹上链存证。链上只保存指纹、不保存原文，保护隐私。
+        </div>
+      </div>
+    </div>
+
     <!-- 合约代码 -->
     <div class="panel" id="panel-deploy">
       <div class="card">
@@ -360,6 +407,52 @@ contract EthereumNotary {
         return ownerHashes[_addr];
     }
 }`;
+
+    // 纯 JS SHA-256（不依赖 crypto.subtle，兼容 http / file:// 环境）
+    function sha256ascii(ascii) {
+      function rr(v, a) { return (v >>> a) | (v << (32 - a)); }
+      var mp = Math.pow, maxWord = mp(2, 32), i, j;
+      var result = '', words = [], asciiBitLength = ascii.length * 8;
+      var hash = sha256ascii.h = sha256ascii.h || [];
+      var k = sha256ascii.k = sha256ascii.k || [];
+      var primeCounter = k.length, isComposite = {};
+      for (var candidate = 2; primeCounter < 64; candidate++) {
+        if (!isComposite[candidate]) {
+          for (i = 0; i < 313; i += candidate) isComposite[i] = candidate;
+          hash[primeCounter] = (mp(candidate, .5) * maxWord) | 0;
+          k[primeCounter++] = (mp(candidate, 1 / 3) * maxWord) | 0;
+        }
+      }
+      ascii += '\x80';
+      while (ascii.length % 64 - 56) ascii += '\x00';
+      for (i = 0; i < ascii.length; i++) {
+        j = ascii.charCodeAt(i);
+        if (j >> 8) return;
+        words[i >> 2] |= j << ((3 - i) % 4) * 8;
+      }
+      words[words.length] = ((asciiBitLength / maxWord) | 0);
+      words[words.length] = (asciiBitLength);
+      for (j = 0; j < words.length;) {
+        var w = words.slice(j, j += 16), oldHash = hash;
+        hash = hash.slice(0, 8);
+        for (i = 0; i < 64; i++) {
+          var w15 = w[i - 15], w2 = w[i - 2], a = hash[0], e = hash[4];
+          var temp1 = hash[7] + (rr(e, 6) ^ rr(e, 11) ^ rr(e, 25)) + ((e & hash[5]) ^ ((~e) & hash[6])) + k[i] +
+            (w[i] = (i < 16) ? w[i] : (w[i - 16] + (rr(w15, 7) ^ rr(w15, 18) ^ (w15 >>> 3)) + w[i - 7] + (rr(w2, 17) ^ rr(w2, 19) ^ (w2 >>> 10))) | 0);
+          var temp2 = (rr(a, 2) ^ rr(a, 13) ^ rr(a, 22)) + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+          hash = [(temp1 + temp2) | 0].concat(hash);
+          hash[4] = (hash[4] + temp1) | 0;
+        }
+        for (i = 0; i < 8; i++) hash[i] = (hash[i] + oldHash[i]) | 0;
+      }
+      for (i = 0; i < 8; i++) {
+        for (j = 3; j + 1; j--) {
+          var b = (hash[i] >> (j * 8)) & 255;
+          result += ((b < 16) ? 0 : '') + b.toString(16);
+        }
+      }
+      return result;
+    }
 
     class NotaryApp {
       constructor() {
@@ -590,6 +683,181 @@ contract EthereumNotary {
             return `<span class="fav-chip ${active?'active':''}" onclick="app.selectFavorite('${f.address}')">${this.escapeHtml(f.name)} ${active?'✓':''}</span>`;
           }).join('');
         });
+      }
+
+      // ===== 波场链（TRON）存证 =====
+      toByteString(bytes) {
+        let s = '';
+        for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+        return s;
+      }
+      sha256Hex(str) {
+        return sha256ascii(this.toByteString(new TextEncoder().encode(str)));
+      }
+      sha256Bytes(bytes) {
+        return this.hexToBytes(sha256ascii(this.toByteString(bytes)));
+      }
+      hexToBytes(hex) {
+        const a = [];
+        for (let i = 0; i < hex.length; i += 2) a.push(parseInt(hex.substr(i, 2), 16));
+        return new Uint8Array(a);
+      }
+      base58Encode(bytes) {
+        const ALPH = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+        let n = BigInt(0);
+        for (let i = 0; i < bytes.length; i++) n = n * BigInt(256) + BigInt(bytes[i]);
+        let s = '';
+        while (n > BigInt(0)) { s = ALPH[Number(n % BigInt(58))] + s; n = n / BigInt(58); }
+        let lead = 0;
+        while (lead < bytes.length && bytes[lead] === 0) lead++;
+        for (let i = 0; i < lead; i++) s = '1' + s;
+        return s;
+      }
+      async tronHexToBase58(hexAddr) {
+        hexAddr = (hexAddr || '').replace(/^0x/, '');
+        if (hexAddr.length === 40) hexAddr = '41' + hexAddr;
+        const payload = this.hexToBytes(hexAddr);
+        const c1 = await this.sha256Bytes(payload);
+        const c2 = await this.sha256Bytes(c1);
+        const full = new Uint8Array(payload.length + 4);
+        full.set(payload, 0);
+        full.set(c2.slice(0, 4), payload.length);
+        return this.base58Encode(full);
+      }
+      async buildTronEvidence(hash, tx, info) {
+        const raw = tx.raw_data || tx.raw || {};
+        const c = (raw.contract && raw.contract[0]) || {};
+        const type = c.type || 'Unknown';
+        const val = (c.parameter && c.parameter.value) || {};
+        const ts = raw.timestamp ? new Date(Number(raw.timestamp)) : null;
+        const blockNumber = info.blockNumber || null;
+        const status = (info.receipt && info.receipt.result) || info.result || 'UNKNOWN';
+        let from = val.owner_address || '';
+        let to = '', amount = '', token = null;
+        if (type === 'TransferContract') {
+          to = val.to_address || '';
+          amount = (val.amount != null ? (Number(val.amount) / 1e6) : 0) + ' TRX';
+        } else if (type === 'TriggerSmartContract') {
+          token = val.contract_address || '';
+          const TRANSFER = 'ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+          let found = null;
+          for (const lg of (info.log || [])) {
+            const t0 = (lg.topics && lg.topics[0]) || '';
+            if (t0 === TRANSFER && lg.topics.length >= 3) {
+              found = { fromHex: '41' + lg.topics[1].slice(-40), toHex: '41' + lg.topics[2].slice(-40), data: lg.data || '' };
+              break;
+            }
+          }
+          if (found) {
+            from = await this.tronHexToBase58(found.fromHex);
+            to = await this.tronHexToBase58(found.toHex);
+            const rawAmt = found.data ? BigInt('0x' + found.data) : BigInt(0);
+            const isUSDT = (token === 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t');
+            amount = isUSDT ? (Number(rawAmt) / 1e6) + ' USDT' : rawAmt.toString();
+          } else {
+            to = token; amount = '(合约调用)';
+          }
+        }
+        return {
+          chain: 'TRON', network: 'mainnet', txHash: hash,
+          blockNumber: blockNumber, timestamp: ts ? ts.toISOString() : null,
+          status: status, type: type, from: from, to: to, amount: amount,
+          tokenContract: token
+        };
+      }
+      async queryTronTx() {
+        const hash = document.getElementById('tronTxHash').value.trim();
+        const box = document.getElementById('tronTxResult');
+        if (!/^[0-9a-fA-F]{64}$/.test(hash)) { this.showToast('请输入正确的 64 位交易哈希', 'error'); return; }
+        box.innerHTML = '<div class="result-box">🔎 正在查询 TronGrid…</div>';
+        try {
+          const [txRes, infoRes] = await Promise.all([
+            fetch('https://api.trongrid.io/wallet/gettransactionbyid', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: hash, visible: true }) }).then(r => r.json()),
+            fetch('https://api.trongrid.io/wallet/gettransactioninfobyid', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: hash }) }).then(r => r.json())
+          ]);
+          if (!txRes || (!txRes.raw && !txRes.raw_data)) { box.innerHTML = '<div class="result-box error">❌ 未找到该交易（哈希错误或非主网交易）</div>'; return; }
+          const ev = await this.buildTronEvidence(hash, txRes, infoRes);
+          this.lastEvidence = ev;
+          const evHash = '0x' + await this.sha256Hex(JSON.stringify(ev));
+          this.evidenceHash = evHash;
+          document.getElementById('evidenceHash').value = evHash;
+          const rows = [
+            ['交易哈希', ev.txHash],
+            ['类型', ev.type],
+            ['状态', ev.status],
+            ['区块', ev.blockNumber],
+            ['时间', ev.timestamp],
+            ['发送方', ev.from],
+            ['接收方', ev.to],
+            ['金额', ev.amount],
+            ['代币合约', ev.tokenContract || '—'],
+            ['证据哈希', evHash]
+          ];
+          box.innerHTML = '<div class="result-box success">' + rows.map(([k, v]) =>
+            '<div class="result-row"><span class="result-label">' + k + '</span><span class="result-value">' + this.escapeHtml(String(v == null ? '—' : v)) + '</span></div>'
+          ).join('') + '</div>';
+          this.showToast('交易查询成功，证据哈希已生成');
+        } catch (e) {
+          box.innerHTML = '<div class="result-box error">❌ 查询失败: ' + this.escapeHtml(e.message || String(e)) + '</div>';
+        }
+      }
+      async connectTron() {
+        if (!window.tronWeb || !window.tronWeb.defaultAddress || !window.tronWeb.defaultAddress.base58) {
+          this.showToast('未检测到 TronLink，请在波场钱包的 DApp 浏览器中打开', 'error'); return;
+        }
+        const addr = window.tronWeb.defaultAddress.base58;
+        const badge = document.getElementById('tronWalletBadge');
+        badge.textContent = '✅ ' + addr.slice(0, 6) + '...' + addr.slice(-4);
+        badge.classList.add('connected');
+        this.showToast('波场钱包已连接');
+      }
+      copyEvidenceHash() {
+        const v = this.evidenceHash || document.getElementById('evidenceHash').value;
+        if (!v) { this.showToast('暂无证据哈希，请先查询交易', 'error'); return; }
+        if (navigator.clipboard) {
+          navigator.clipboard.writeText(v).then(() => this.showToast('已复制证据哈希')).catch(() => this.showToast('复制失败', 'error'));
+        } else { this.showToast('当前环境不支持复制', 'error'); }
+      }
+      async storeEvidenceOnTron() {
+        if (!this.evidenceHash) { this.showToast('请先查询交易生成证据哈希', 'error'); return; }
+        if (!window.tronWeb || !window.tronWeb.defaultAddress || !window.tronWeb.defaultAddress.base58) {
+          this.showToast('请安装并登录 TronLink 波场钱包', 'error'); return;
+        }
+        const c = document.getElementById('tronContract').value.trim();
+        if (!c) { this.showToast('请填写波场存证合约地址', 'error'); return; }
+        const meta = document.getElementById('tronMeta').value.trim() || ('TRON tx ' + (this.lastEvidence ? this.lastEvidence.txHash : ''));
+        const box = document.getElementById('tronStoreResult');
+        box.innerHTML = '<div class="result-box">⏳ 正在调用波场合约…</div>';
+        try {
+          const abi = [{ inputs: [{ name: '_hash', type: 'string' }, { name: '_metadata', type: 'string' }], name: 'storeHash', outputs: [], stateMutability: 'nonpayable', type: 'function' }];
+          const contract = await window.tronWeb.contract(abi, c);
+          const txid = await contract.storeHash(this.evidenceHash, meta).send({ feeLimit: 100000000 });
+          const id = (typeof txid === 'string') ? txid : (txid && txid.txid) ? txid.txid : JSON.stringify(txid);
+          box.innerHTML = '<div class="result-box success">✅ 已提交波场存证<div class="result-row"><span class="result-label">交易ID</span><span class="result-value">' + this.escapeHtml(id) + '</span></div></div>';
+          this.showToast('波场存证已提交');
+        } catch (e) {
+          box.innerHTML = '<div class="result-box error">❌ 失败: ' + this.escapeHtml(e.message || String(e)) + '</div>';
+          this.showToast('波场存证失败', 'error');
+        }
+      }
+      async storeEvidenceOnEVM() {
+        if (!this.evidenceHash) { this.showToast('请先查询交易生成证据哈希', 'error'); return; }
+        if (!this.signer) { this.showToast('请先连接 MetaMask 钱包', 'error'); return; }
+        const addr = document.getElementById('tronEvmContract').value.trim();
+        if (!addr) { this.showToast('请填写以太坊存证合约地址', 'error'); return; }
+        const meta = document.getElementById('tronMeta').value.trim() || ('TRON tx ' + (this.lastEvidence ? this.lastEvidence.txHash : ''));
+        const box = document.getElementById('tronStoreResult');
+        box.innerHTML = '<div class="result-box">⏳ 正在提交以太坊交易…</div>';
+        try {
+          const contract = new ethers.Contract(addr, ABI, this.signer);
+          const tx = await contract.storeHash(this.evidenceHash, meta);
+          const rc = await tx.wait();
+          box.innerHTML = '<div class="result-box success">✅ 已写入以太坊合约<div class="result-row"><span class="result-label">交易哈希</span><span class="result-value">' + rc.hash + '</span></div><div class="result-row"><span class="result-label">区块</span><span class="result-value">' + rc.blockNumber + '</span></div></div>';
+          this.showToast('以太坊存证成功');
+        } catch (e) {
+          box.innerHTML = '<div class="result-box error">❌ 失败: ' + this.escapeHtml(e.reason || e.message || String(e)) + '</div>';
+          this.showToast('存证失败', 'error');
+        }
       }
 
       shortAddr(addr) { return addr.slice(0,6) + '...' + addr.slice(-4); }
