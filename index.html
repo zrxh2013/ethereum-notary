@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>以太坊存证合约 — 链上收藏夹与 DApp</title>
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.0/dist/ethers.umd.min.js"></script>
+  <style>
+    :root {
+      --bg-primary: #0b0e14;
+      --bg-secondary: #111827;
+      --bg-card: #1a2236;
+      --bg-hover: #232d45;
+      --border: #2a3655;
+      --text-primary: #f0f4fa;
+      --text-secondary: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      min-height: 100vh;
+    }
+    .container { max-width: 1100px; margin: 0 auto; padding: 24px; }
+
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 28px; flex-wrap: wrap; gap: 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-icon {
+      width: 40px; height: 40px;
+      background: linear-gradient(135deg, #627eea, #8b5cf6);
+      border-radius: 10px; display: flex; align-items: center; justify-content: center;
+      font-size: 20px;
+    }
+    .brand h1 { font-size: 20px; font-weight: 700; }
+    .brand p { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+
+    .wallet-bar {
+      display: flex; align-items: center; gap: 10px;
+    }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 10px 18px; border-radius: 8px; border: none;
+      font-size: 14px; font-weight: 500; cursor: pointer;
+      transition: all 0.2s; color: #fff;
+    }
+    .btn-primary { background: var(--accent); }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary { background: var(--bg-card); border: 1px solid var(--border); color: var(--text-primary); }
+    .btn-secondary:hover { background: var(--bg-hover); }
+    .btn-success { background: var(--success); }
+    .btn-danger { background: rgba(239,68,68,0.15); color: var(--danger); border: 1px solid rgba(239,68,68,0.3); }
+    .btn-sm { padding: 6px 12px; font-size: 13px; }
+
+    .network-badge {
+      padding: 6px 12px; border-radius: 20px; background: var(--bg-card);
+      border: 1px solid var(--border); font-size: 13px; color: var(--text-secondary);
+    }
+    .network-badge.connected { color: var(--success); border-color: rgba(34,197,94,0.3); }
+
+    .tabs {
+      display: flex; gap: 8px; margin-bottom: 24px; border-bottom: 1px solid var(--border);
+      padding-bottom: 1px;
+    }
+    .tab {
+      padding: 10px 18px; border-radius: 8px 8px 0 0; cursor: pointer;
+      font-size: 14px; font-weight: 500; color: var(--text-secondary);
+      border-bottom: 2px solid transparent; transition: all 0.2s;
+      background: none; border: none;
+    }
+    .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .tab:hover:not(.active) { color: var(--text-primary); }
+
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    .card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 20px; margin-bottom: 16px;
+    }
+    .card-title { font-size: 15px; font-weight: 600; margin-bottom: 14px; display: flex; align-items: center; gap: 8px; }
+
+    .form-group { margin-bottom: 16px; }
+    .form-group label {
+      display: block; font-size: 12px; font-weight: 500; margin-bottom: 6px;
+      color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.3px;
+    }
+    .form-group input, .form-group textarea, .form-group select {
+      width: 100%; padding: 10px 14px;
+      background: var(--bg-primary); border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text-primary); font-size: 14px;
+      outline: none; transition: border-color 0.2s; font-family: inherit;
+    }
+    .form-group input:focus, .form-group textarea:focus, .form-group select:focus { border-color: var(--accent); }
+    .form-group textarea { min-height: 80px; resize: vertical; }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+
+    .contract-select {
+      display: flex; gap: 10px; align-items: flex-end;
+    }
+    .contract-select .form-group { flex: 1; }
+
+    .favorite-contracts {
+      display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px;
+    }
+    .fav-chip {
+      padding: 6px 12px; border-radius: 20px; background: var(--bg-hover);
+      border: 1px solid var(--border); font-size: 12px; color: var(--text-secondary);
+      cursor: pointer; transition: all 0.2s; display: inline-flex; align-items: center; gap: 6px;
+    }
+    .fav-chip:hover { border-color: var(--accent); color: var(--text-primary); }
+    .fav-chip.active { background: rgba(59,130,246,0.15); color: var(--accent); border-color: var(--accent); }
+    .fav-chip .del { color: var(--danger); font-weight: 700; margin-left: 4px; }
+    .fav-chip .del:hover { color: #ff6b6b; }
+
+    .result-box {
+      background: var(--bg-primary); border: 1px solid var(--border);
+      border-radius: 8px; padding: 14px; margin-top: 12px;
+      font-size: 13px; line-height: 1.6;
+    }
+    .result-box.success { border-color: rgba(34,197,94,0.3); }
+    .result-box.error { border-color: rgba(239,68,68,0.3); }
+    .result-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border); }
+    .result-row:last-child { border-bottom: none; }
+    .result-label { color: var(--text-secondary); }
+    .result-value { font-family: monospace; word-break: break-all; text-align: right; max-width: 60%; }
+
+    .record-list {
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .record-item {
+      background: var(--bg-primary); border: 1px solid var(--border);
+      border-radius: 8px; padding: 14px;
+    }
+    .record-item .hash { font-family: monospace; font-size: 13px; color: var(--accent); word-break: break-all; }
+    .record-item .meta { font-size: 12px; color: var(--text-secondary); margin-top: 6px; }
+
+    .empty-state {
+      text-align: center; padding: 50px 20px; color: var(--text-secondary);
+    }
+
+    .code-block {
+      background: var(--bg-primary); border: 1px solid var(--border);
+      border-radius: 8px; padding: 16px; font-family: "SF Mono", Monaco, monospace;
+      font-size: 13px; overflow-x: auto; white-space: pre-wrap; color: var(--text-secondary);
+      line-height: 1.6;
+    }
+
+    .toast {
+      position: fixed; bottom: 24px; right: 24px;
+      padding: 12px 20px; border-radius: 10px; color: #fff;
+      font-size: 14px; font-weight: 500;
+      transform: translateY(100px); opacity: 0;
+      transition: all 0.3s ease; z-index: 2000;
+    }
+    .toast.show { transform: translateY(0); opacity: 1; }
+    .toast-success { background: var(--success); }
+    .toast-error { background: var(--danger); }
+
+    @media (max-width: 640px) {
+      .container { padding: 16px; }
+      .form-row { grid-template-columns: 1fr; }
+      header { flex-direction: column; align-items: flex-start; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="brand-icon">⛓</div>
+        <div>
+          <h1>以太坊存证合约收藏夹</h1>
+          <p>收藏合约地址 · 连接钱包 · 链上存证与验证</p>
+        </div>
+      </div>
+      <div class="wallet-bar">
+        <span class="network-badge" id="networkBadge">未连接网络</span>
+        <button class="btn btn-primary" id="connectBtn" onclick="app.connectWallet()">🔗 连接钱包</button>
+      </div>
+    </header>
+
+    <div class="tabs">
+      <button class="tab active" onclick="app.switchTab('notarize')">📝 链上存证</button>
+      <button class="tab" onclick="app.switchTab('verify')">🔍 验证哈希</button>
+      <button class="tab" onclick="app.switchTab('records')">📋 我的存证</button>
+      <button class="tab" onclick="app.switchTab('favorites')">⭐ 合约收藏夹</button>
+      <button class="tab" onclick="app.switchTab('deploy')">🚀 合约代码</button>
+    </div>
+
+    <!-- 链上存证 -->
+    <div class="panel active" id="panel-notarize">
+      <div class="card">
+        <div class="card-title">📝 存证到链上</div>
+        <div class="contract-select">
+          <div class="form-group" style="flex:1">
+            <label>选择或输入存证合约地址</label>
+            <input type="text" id="notaryAddress" placeholder="0x..." value="">
+          </div>
+          <button class="btn btn-secondary" onclick="app.saveToFavorites()" title="收藏当前地址">⭐ 收藏</button>
+        </div>
+        <div class="favorite-contracts" id="favListNotarize"></div>
+        <div class="form-group" style="margin-top:16px">
+          <label>数据哈希（SHA-256 等）</label>
+          <input type="text" id="hashInput" placeholder="0x... 或任意哈希字符串">
+        </div>
+        <div class="form-group">
+          <label>备注 / 元数据（可选）</label>
+          <input type="text" id="metaInput" placeholder="例如：合同文件_v1.pdf">
+        </div>
+        <button class="btn btn-success" onclick="app.storeHash()">💾 提交链上存证</button>
+        <div id="notarizeResult"></div>
+      </div>
+    </div>
+
+    <!-- 验证哈希 -->
+    <div class="panel" id="panel-verify">
+      <div class="card">
+        <div class="card-title">🔍 验证哈希是否已存证</div>
+        <div class="contract-select">
+          <div class="form-group" style="flex:1">
+            <label>选择或输入存证合约地址</label>
+            <input type="text" id="verifyAddress" placeholder="0x..." value="">
+          </div>
+        </div>
+        <div class="favorite-contracts" id="favListVerify"></div>
+        <div class="form-group" style="margin-top:16px">
+          <label>要验证的哈希</label>
+          <input type="text" id="verifyHashInput" placeholder="输入哈希值">
+        </div>
+        <button class="btn btn-primary" onclick="app.verifyHash()">🔍 查询验证</button>
+        <div id="verifyResult"></div>
+      </div>
+    </div>
+
+    <!-- 我的存证 -->
+    <div class="panel" id="panel-records">
+      <div class="card">
+        <div class="card-title">📋 我的存证记录</div>
+        <div class="contract-select">
+          <div class="form-group" style="flex:1">
+            <label>选择或输入存证合约地址</label>
+            <input type="text" id="recordsAddress" placeholder="0x..." value="">
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="app.loadMyRecords()">🔄 刷新</button>
+        </div>
+        <div class="favorite-contracts" id="favListRecords"></div>
+        <div id="recordsList" style="margin-top:16px"></div>
+      </div>
+    </div>
+
+    <!-- 合约收藏夹 -->
+    <div class="panel" id="panel-favorites">
+      <div class="card">
+        <div class="card-title">⭐ 管理收藏的合约地址</div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>合约名称</label>
+            <input type="text" id="favName" placeholder="例如：公司存证合约">
+          </div>
+          <div class="form-group">
+            <label>合约地址</label>
+            <input type="text" id="favAddr" placeholder="0x...">
+          </div>
+        </div>
+        <div class="form-group">
+          <label>备注</label>
+          <input type="text" id="favNote" placeholder="部署时间、用途等...">
+        </div>
+        <button class="btn btn-primary" onclick="app.addFavorite()">➕ 添加收藏</button>
+      </div>
+      <div class="card">
+        <div class="card-title">已收藏的合约</div>
+        <div id="favoritesTable"></div>
+      </div>
+    </div>
+
+    <!-- 合约代码 -->
+    <div class="panel" id="panel-deploy">
+      <div class="card">
+        <div class="card-title">📄 EthereumNotary.sol</div>
+        <p style="color:var(--text-secondary); font-size:13px; margin-bottom:12px;">
+          以下是完整合约源码。你可以复制到 <a href="https://remix.ethereum.org" target="_blank" style="color:var(--accent)">Remix</a> 进行编译并部署到以太坊或任意 EVM 兼容链。
+        </p>
+        <div class="code-block" id="codeBlock"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const ABI = [
+      "function storeHash(string _hash, string _metadata) external",
+      "function verifyHash(string _hash) external view returns (bool exists, address recordOwner, uint256 recordTime)",
+      "function getRecord(string _hash) external view returns (tuple(address owner, uint256 timestamp, string metadata))",
+      "function getMyHashes() external view returns (string[] memory)",
+      "function getHashesByOwner(address _addr) external view returns (string[] memory)",
+      "function records(string) external view returns (address owner, uint256 timestamp, string metadata)",
+      "function totalRecords() external view returns (uint256)",
+      "function owner() external view returns (address)",
+      "event HashStored(string indexed hash, address indexed owner, uint256 timestamp, string metadata)"
+    ];
+
+    const CONTRACT_CODE = `// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.19;
+
+contract EthereumNotary {
+    struct Record {
+        address owner;
+        uint256 timestamp;
+        string metadata;
+    }
+
+    mapping(string => Record) public records;
+    mapping(address => string[]) public ownerHashes;
+    uint256 public totalRecords;
+    address public owner;
+
+    event HashStored(string indexed hash, address indexed owner, uint256 timestamp, string metadata);
+
+    constructor() {
+        owner = msg.sender;
+    }
+
+    function storeHash(string calldata _hash, string calldata _metadata) external {
+        require(bytes(_hash).length > 0, "Hash cannot be empty");
+        require(records[_hash].timestamp == 0, "Hash already exists");
+        records[_hash] = Record(msg.sender, block.timestamp, _metadata);
+        ownerHashes[msg.sender].push(_hash);
+        totalRecords++;
+        emit HashStored(_hash, msg.sender, block.timestamp, _metadata);
+    }
+
+    function verifyHash(string calldata _hash) external view returns (bool exists, address recordOwner, uint256 recordTime) {
+        Record memory r = records[_hash];
+        exists = r.timestamp > 0;
+        recordOwner = r.owner;
+        recordTime = r.timestamp;
+    }
+
+    function getRecord(string calldata _hash) external view returns (Record memory) {
+        require(records[_hash].timestamp > 0, "Hash not found");
+        return records[_hash];
+    }
+
+    function getMyHashes() external view returns (string[] memory) {
+        return ownerHashes[msg.sender];
+    }
+
+    function getHashesByOwner(address _addr) external view returns (string[] memory) {
+        return ownerHashes[_addr];
+    }
+}`;
+
+    class NotaryApp {
+      constructor() {
+        this.provider = null;
+        this.signer = null;
+        this.account = null;
+        this.favorites = JSON.parse(localStorage.getItem('notaryFavorites') || '[]');
+        document.getElementById('codeBlock').textContent = CONTRACT_CODE;
+        this.renderFavorites();
+        this.updateFavLists();
+      }
+
+      async connectWallet() {
+        if (!window.ethereum) {
+          this.showToast('请先安装 MetaMask 钱包', 'error');
+          return;
+        }
+        try {
+          this.provider = new ethers.BrowserProvider(window.ethereum);
+          await this.provider.send("eth_requestAccounts", []);
+          this.signer = await this.provider.getSigner();
+          this.account = await this.signer.getAddress();
+          const network = await this.provider.getNetwork();
+          const chainId = Number(network.chainId);
+          const netName = this.getNetworkName(chainId);
+          document.getElementById('connectBtn').textContent = `✅ ${this.shortAddr(this.account)}`;
+          document.getElementById('networkBadge').textContent = netName;
+          document.getElementById('networkBadge').classList.add('connected');
+          this.showToast('钱包连接成功');
+        } catch (e) {
+          this.showToast('连接失败: ' + (e.message || e), 'error');
+        }
+      }
+
+      getNetworkName(chainId) {
+        const map = {
+          1: 'Ethereum Mainnet',
+          5: 'Goerli Testnet',
+          11155111: 'Sepolia Testnet',
+          17000: 'Holesky Testnet',
+          56: 'BSC Mainnet',
+          97: 'BSC Testnet',
+          137: 'Polygon Mainnet',
+          80002: 'Amoy Testnet',
+          42161: 'Arbitrum One',
+          10: 'Optimism',
+          8453: 'Base',
+          43114: 'Avalanche',
+          250: 'Fantom'
+        };
+        return map[chainId] || `Chain ID ${chainId}`;
+      }
+
+      switchTab(name) {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+        event.target.classList.add('active');
+        document.getElementById('panel-' + name).classList.add('active');
+        if (name === 'favorites') this.renderFavorites();
+        if (name === 'records' && this.account) this.loadMyRecords();
+      }
+
+      getContract(addr, needSigner = false) {
+        if (!addr || !addr.startsWith('0x')) return null;
+        const p = needSigner && this.signer ? this.signer : this.provider;
+        if (!p) return null;
+        return new ethers.Contract(addr, ABI, p);
+      }
+
+      async storeHash() {
+        if (!this.signer) { this.showToast('请先连接钱包', 'error'); return; }
+        const addr = document.getElementById('notaryAddress').value.trim();
+        const hash = document.getElementById('hashInput').value.trim();
+        const meta = document.getElementById('metaInput').value.trim();
+        if (!addr || !hash) { this.showToast('请填写合约地址和哈希', 'error'); return; }
+        try {
+          const contract = this.getContract(addr, true);
+          const tx = await contract.storeHash(hash, meta);
+          this.showToast('交易已提交，等待确认...');
+          const receipt = await tx.wait();
+          document.getElementById('notarizeResult').innerHTML = `
+            <div class="result-box success">
+              <div class="result-row"><span class="result-label">状态</span><span class="result-value" style="color:var(--success)">✅ 存证成功</span></div>
+              <div class="result-row"><span class="result-label">交易哈希</span><span class="result-value">${receipt.hash}</span></div>
+              <div class="result-row"><span class="result-label">区块</span><span class="result-value">${receipt.blockNumber}</span></div>
+              <div class="result-row"><span class="result-label">Gas Used</span><span class="result-value">${receipt.gasUsed.toString()}</span></div>
+            </div>`;
+          this.showToast('链上存证成功！');
+        } catch (e) {
+          document.getElementById('notarizeResult').innerHTML = `
+            <div class="result-box error">❌ 错误: ${this.escapeHtml(e.reason || e.message || e)}</div>`;
+          this.showToast('存证失败', 'error');
+        }
+      }
+
+      async verifyHash() {
+        const addr = document.getElementById('verifyAddress').value.trim();
+        const hash = document.getElementById('verifyHashInput').value.trim();
+        if (!addr || !hash) { this.showToast('请填写合约地址和哈希', 'error'); return; }
+        try {
+          const contract = this.getContract(addr, false);
+          if (!contract) { this.showToast('无法创建合约实例，请检查地址和网络', 'error'); return; }
+          const [exists, owner, time] = await contract.verifyHash(hash);
+          if (exists) {
+            const date = new Date(Number(time) * 1000).toLocaleString('zh-CN');
+            document.getElementById('verifyResult').innerHTML = `
+              <div class="result-box success">
+                <div class="result-row"><span class="result-label">状态</span><span class="result-value" style="color:var(--success)">✅ 已存证</span></div>
+                <div class="result-row"><span class="result-label">存证人</span><span class="result-value">${owner}</span></div>
+                <div class="result-row"><span class="result-label">存证时间</span><span class="result-value">${date}</span></div>
+              </div>`;
+          } else {
+            document.getElementById('verifyResult').innerHTML = `
+              <div class="result-box error">❌ 该哈希尚未在链上存证</div>`;
+          }
+        } catch (e) {
+          document.getElementById('verifyResult').innerHTML = `
+            <div class="result-box error">❌ 查询失败: ${this.escapeHtml(e.reason || e.message || e)}</div>`;
+        }
+      }
+
+      async loadMyRecords() {
+        if (!this.account) { this.showToast('请先连接钱包', 'error'); return; }
+        const addr = document.getElementById('recordsAddress').value.trim();
+        if (!addr) { this.showToast('请填写合约地址', 'error'); return; }
+        try {
+          const contract = this.getContract(addr, false);
+          if (!contract) { this.showToast('无法创建合约实例', 'error'); return; }
+          const hashes = await contract.getHashesByOwner(this.account);
+          const container = document.getElementById('recordsList');
+          if (hashes.length === 0) {
+            container.innerHTML = '<div class="empty-state">暂无存证记录</div>';
+            return;
+          }
+          let html = '<div class="record-list">';
+          for (const h of hashes) {
+            try {
+              const rec = await contract.records(h);
+              const date = new Date(Number(rec.timestamp) * 1000).toLocaleString('zh-CN');
+              html += `<div class="record-item">
+                <div class="hash">${this.escapeHtml(h)}</div>
+                <div class="meta">⏰ ${date} &nbsp;|&nbsp; 📝 ${rec.metadata ? this.escapeHtml(rec.metadata) : '无备注'}</div>
+              </div>`;
+            } catch {}
+          }
+          html += '</div>';
+          container.innerHTML = html;
+        } catch (e) {
+          document.getElementById('recordsList').innerHTML = `<div class="result-box error">❌ 加载失败: ${this.escapeHtml(e.message || e)}</div>`;
+        }
+      }
+
+      saveToFavorites() {
+        const addr = document.getElementById('notaryAddress').value.trim();
+        if (!addr) return;
+        document.getElementById('favAddr').value = addr;
+        this.switchTabDirect('favorites');
+        this.showToast('已填入收藏表单，请补充名称后保存');
+      }
+
+      switchTabDirect(name) {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+        document.querySelectorAll('.tab').forEach(t => { if(t.textContent.includes('合约收藏夹')) t.classList.add('active'); });
+        document.getElementById('panel-' + name).classList.add('active');
+      }
+
+      addFavorite() {
+        const name = document.getElementById('favName').value.trim();
+        const addr = document.getElementById('favAddr').value.trim();
+        const note = document.getElementById('favNote').value.trim();
+        if (!name || !addr) { this.showToast('请填写名称和地址', 'error'); return; }
+        if (!addr.startsWith('0x')) { this.showToast('地址格式不正确', 'error'); return; }
+        this.favorites.push({ id: Date.now().toString(), name, address: addr, note });
+        localStorage.setItem('notaryFavorites', JSON.stringify(this.favorites));
+        document.getElementById('favName').value = '';
+        document.getElementById('favAddr').value = '';
+        document.getElementById('favNote').value = '';
+        this.renderFavorites();
+        this.updateFavLists();
+        this.showToast('已收藏');
+      }
+
+      removeFavorite(id) {
+        this.favorites = this.favorites.filter(f => f.id !== id);
+        localStorage.setItem('notaryFavorites', JSON.stringify(this.favorites));
+        this.renderFavorites();
+        this.updateFavLists();
+      }
+
+      selectFavorite(addr) {
+        document.getElementById('notaryAddress').value = addr;
+        document.getElementById('verifyAddress').value = addr;
+        document.getElementById('recordsAddress').value = addr;
+        this.updateFavLists();
+      }
+
+      renderFavorites() {
+        const container = document.getElementById('favoritesTable');
+        if (this.favorites.length === 0) {
+          container.innerHTML = '<div class="empty-state">暂无收藏的合约地址</div>';
+          return;
+        }
+        let html = '<div class="record-list">';
+        for (const f of this.favorites) {
+          html += `<div class="record-item" style="display:flex;justify-content:space-between;align-items:center;">
+            <div>
+              <div style="font-weight:600;margin-bottom:4px;">${this.escapeHtml(f.name)}</div>
+              <div class="hash" style="font-size:12px;">${f.address}</div>
+              ${f.note ? `<div class="meta">${this.escapeHtml(f.note)}</div>` : ''}
+            </div>
+            <div style="display:flex;gap:8px;flex-shrink:0;margin-left:12px;">
+              <button class="btn btn-sm btn-secondary" onclick="app.selectFavorite('${f.address}'); app.switchTabDirect('notarize');">使用</button>
+              <button class="btn btn-sm btn-danger" onclick="app.removeFavorite('${f.id}')">删除</button>
+            </div>
+          </div>`;
+        }
+        html += '</div>';
+        container.innerHTML = html;
+      }
+
+      updateFavLists() {
+        ['favListNotarize', 'favListVerify', 'favListRecords'].forEach(id => {
+          const el = document.getElementById(id);
+          if (this.favorites.length === 0) { el.innerHTML = ''; return; }
+          el.innerHTML = this.favorites.map(f => {
+            const active = document.getElementById(id.replace('favList','').toLowerCase() + 'Address')?.value === f.address;
+            return `<span class="fav-chip ${active?'active':''}" onclick="app.selectFavorite('${f.address}')">${this.escapeHtml(f.name)} ${active?'✓':''}</span>`;
+          }).join('');
+        });
+      }
+
+      shortAddr(addr) { return addr.slice(0,6) + '...' + addr.slice(-4); }
+      escapeHtml(t) {
+        const d = document.createElement('div'); d.textContent = t; return d.innerHTML;
+      }
+      showToast(msg, type='success') {
+        const t = document.getElementById('toast');
+        t.textContent = msg; t.className = `toast toast-${type} show`;
+        setTimeout(() => t.classList.remove('show'), 2500);
+      }
+    }
+
+    const app = new NotaryApp();
+  </script>
+</body>
+</html>
