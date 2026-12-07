@@ -361,14 +361,16 @@
   <script>
     const ABI = [
       "function storeHash(string _hash, string _metadata) external",
+      "function storeTx(string _hash, string[] _fields) external",
       "function verifyHash(string _hash) external view returns (bool exists, address recordOwner, uint256 recordTime)",
-      "function getRecord(string _hash) external view returns (tuple(address owner, uint256 timestamp, string metadata))",
+      "function getRecord(string _hash) external view returns (tuple(address owner, uint256 timestamp, string payer, string payee, string amount, string token, string chain, string network, string status, string metadata))",
       "function getMyHashes() external view returns (string[] memory)",
       "function getHashesByOwner(address _addr) external view returns (string[] memory)",
-      "function records(string) external view returns (address owner, uint256 timestamp, string metadata)",
+      "function records(string) external view returns (address owner, uint256 timestamp, string payer, string payee, string amount, string token, string chain, string network, string status, string metadata)",
       "function totalRecords() external view returns (uint256)",
       "function owner() external view returns (address)",
-      "event HashStored(string indexed hash, address indexed owner, uint256 timestamp, string metadata)"
+      "event HashStored(string indexed hash, address indexed owner, uint256 timestamp, string metadata)",
+      "event TxStored(string indexed hash, address indexed owner, uint256 timestamp, string payer, string payee, string amount)"
     ];
 
     const CONTRACT_CODE = `// SPDX-License-Identifier: MIT
@@ -378,6 +380,13 @@ contract EthereumNotary {
     struct Record {
         address owner;
         uint256 timestamp;
+        string payer;
+        string payee;
+        string amount;
+        string token;
+        string chain;
+        string network;
+        string status;
         string metadata;
     }
 
@@ -386,16 +395,37 @@ contract EthereumNotary {
     uint256 public totalRecords;
     address public owner;
 
+    event TxStored(string indexed hash, address indexed owner, uint256 timestamp, string payer, string payee, string amount);
     event HashStored(string indexed hash, address indexed owner, uint256 timestamp, string metadata);
 
     constructor() {
         owner = msg.sender;
     }
 
+    function storeTx(string calldata _hash, string[] calldata _f) external {
+        require(_f.length >= 8, "fields required");
+        require(bytes(_hash).length > 0, "Hash cannot be empty");
+        require(records[_hash].timestamp == 0, "Hash already exists");
+        Record storage r = records[_hash];
+        r.owner = msg.sender;
+        r.timestamp = block.timestamp;
+        r.payer = _f[0];
+        r.payee = _f[1];
+        r.amount = _f[2];
+        r.token = _f[3];
+        r.chain = _f[4];
+        r.network = _f[5];
+        r.status = _f[6];
+        r.metadata = _f[7];
+        ownerHashes[msg.sender].push(_hash);
+        totalRecords++;
+        emit TxStored(_hash, msg.sender, block.timestamp, _f[0], _f[1], _f[2]);
+    }
+
     function storeHash(string calldata _hash, string calldata _metadata) external {
         require(bytes(_hash).length > 0, "Hash cannot be empty");
         require(records[_hash].timestamp == 0, "Hash already exists");
-        records[_hash] = Record(msg.sender, block.timestamp, _metadata);
+        records[_hash] = Record(msg.sender, block.timestamp, "", "", "", "", "", "", "", _metadata);
         ownerHashes[msg.sender].push(_hash);
         totalRecords++;
         emit HashStored(_hash, msg.sender, block.timestamp, _metadata);
@@ -425,14 +455,22 @@ contract EthereumNotary {
     const CONTRACT_CODE_TRON = `// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.19;
 
-// TronNotary —— 波场（TRON TVM）链上存证合约
+// TronNotary —— 波场（TRON TVM）链上存证合约（含交易摘要独立字段）
 // 部署：TronIDE（https://ide.tron.network）→ 编译器 0.8.19 → 部署到 TRON 主网/测试网
-// storeHash / verifyHash 接口与以太坊版一致，可直接配合本 DApp 的「存到波场合约」使用
+// storeTx：付款地址/收款地址/转账金额等作为独立字段上链；storeHash 保留兼容
+// storeHash / storeTx / verifyHash 接口与以太坊版一致，可直接配合本 DApp 使用
 
 contract TronNotary {
     struct Record {
         address owner;
         uint256 timestamp;
+        string payer;
+        string payee;
+        string amount;
+        string token;
+        string chain;
+        string network;
+        string status;
         string metadata;
     }
 
@@ -441,16 +479,37 @@ contract TronNotary {
     uint256 public totalRecords;
     address public owner;
 
+    event TxStored(string indexed hash, address indexed owner, uint256 timestamp, string payer, string payee, string amount);
     event HashStored(string indexed hash, address indexed owner, uint256 timestamp, string metadata);
 
     constructor() {
         owner = msg.sender;
     }
 
+    function storeTx(string calldata _hash, string[] calldata _f) external {
+        require(_f.length >= 8, "fields required");
+        require(bytes(_hash).length > 0, "Hash cannot be empty");
+        require(records[_hash].timestamp == 0, "Hash already exists");
+        Record storage r = records[_hash];
+        r.owner = msg.sender;
+        r.timestamp = block.timestamp;
+        r.payer = _f[0];
+        r.payee = _f[1];
+        r.amount = _f[2];
+        r.token = _f[3];
+        r.chain = _f[4];
+        r.network = _f[5];
+        r.status = _f[6];
+        r.metadata = _f[7];
+        ownerHashes[msg.sender].push(_hash);
+        totalRecords++;
+        emit TxStored(_hash, msg.sender, block.timestamp, _f[0], _f[1], _f[2]);
+    }
+
     function storeHash(string calldata _hash, string calldata _metadata) external {
         require(bytes(_hash).length > 0, "Hash cannot be empty");
         require(records[_hash].timestamp == 0, "Hash already exists");
-        records[_hash] = Record(msg.sender, block.timestamp, _metadata);
+        records[_hash] = Record(msg.sender, block.timestamp, "", "", "", "", "", "", "", _metadata);
         ownerHashes[msg.sender].push(_hash);
         totalRecords++;
         emit HashStored(_hash, msg.sender, block.timestamp, _metadata);
@@ -817,6 +876,13 @@ contract TronNotary {
         if (j.error) throw new Error(j.error.message || 'RPC error');
         return j.result;
       }
+      async retryAsync(fn, tries = 3, delay = 250) {
+        for (let i = 0; i < tries; i++) {
+          try { const v = await fn(); if (v) return v; } catch (e) {}
+          if (i < tries - 1) await new Promise(r => setTimeout(r, delay));
+        }
+        return null;
+      }
       decodeAbiString(hex) {
         if (!hex || hex === '0x') return '';
         const h = hex.replace(/^0x/, '');
@@ -848,20 +914,20 @@ contract TronNotary {
       }
       async resolveEvmToken(rpc, token) {
         try {
-          const sym = await this.rpcCall(rpc, 'eth_call', [{ to: token, data: '0x95d89b41' }, 'latest']);
-          const dec = await this.rpcCall(rpc, 'eth_call', [{ to: token, data: '0x313ce567' }, 'latest']);
+          const sym = await this.retryAsync(() => this.rpcCall(rpc, 'eth_call', [{ to: token, data: '0x95d89b41' }, 'latest'])) || '0x';
+          const dec = await this.retryAsync(() => this.rpcCall(rpc, 'eth_call', [{ to: token, data: '0x313ce567' }, 'latest'])) || '0x';
           return { symbol: this.decodeAbiString(sym) || '', decimals: dec && dec !== '0x' ? parseInt(dec, 16) : null };
         } catch (e) { return { symbol: '', decimals: null }; }
       }
       async resolveTronToken(api, token) {
         try {
-          const call = async (sel) => {
+          const call = (sel) => this.retryAsync(async () => {
             const res = await fetch(api + '/wallet/triggerconstantcontract', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ owner_address: token, contract_address: token, function_selector: sel, parameter: '', visible: true }) });
             const j = await res.json();
-            return (j.constant_result && j.constant_result[0]) || '';
-          };
-          const sym = await call('symbol()');
-          const dec = await call('decimals()');
+            return (j.constant_result && j.constant_result[0]) || null;
+          });
+          const sym = (await call('symbol()')) || '';
+          const dec = (await call('decimals()')) || '';
           return { symbol: this.decodeAbiString(sym), decimals: dec ? parseInt(dec, 16) : null };
         } catch (e) { return { symbol: '', decimals: null }; }
       }
@@ -1055,9 +1121,18 @@ contract TronNotary {
         const box = document.getElementById('tronStoreResult');
         box.innerHTML = '<div class="result-box">⏳ 正在调用波场合约…</div>';
         try {
-          const abi = [{ inputs: [{ name: '_hash', type: 'string' }, { name: '_metadata', type: 'string' }], name: 'storeHash', outputs: [], stateMutability: 'nonpayable', type: 'function' }];
+          const abi = [
+            { inputs: [{ name: '_hash', type: 'string' }, { name: '_fields', type: 'string[]' }], name: 'storeTx', outputs: [], stateMutability: 'nonpayable', type: 'function' },
+            { inputs: [{ name: '_hash', type: 'string' }, { name: '_metadata', type: 'string' }], name: 'storeHash', outputs: [], stateMutability: 'nonpayable', type: 'function' }
+          ];
           const contract = await window.tronWeb.contract(abi, c);
-          const txid = await contract.storeHash(eh, meta).send({ feeLimit: 100000000 });
+          const ev = this.lastEvidence || {};
+          let txid;
+          try {
+            txid = await contract.storeTx(eh, [ev.from || '', ev.to || '', ev.amount || '', ev.tokenSymbol || '', ev.chain || '', ev.network || '', ev.status || '', meta]).send({ feeLimit: 100000000 });
+          } catch (e1) {
+            txid = await contract.storeHash(eh, meta).send({ feeLimit: 100000000 });
+          }
           const id = (typeof txid === 'string') ? txid : (txid && txid.txid) ? txid.txid : JSON.stringify(txid);
           box.innerHTML = '<div class="result-box success">✅ 已提交波场存证<div class="result-row"><span class="result-label">交易ID</span><span class="result-value">' + this.escapeHtml(id) + '</span></div></div>';
           this.showToast('波场存证已提交');
@@ -1077,7 +1152,13 @@ contract TronNotary {
         box.innerHTML = '<div class="result-box">⏳ 正在提交以太坊交易…</div>';
         try {
           const contract = new ethers.Contract(addr, ABI, this.signer);
-          const tx = await contract.storeHash(eh, meta);
+          const ev = this.lastEvidence || {};
+          let tx;
+          try {
+            tx = await contract.storeTx(eh, [ev.from || '', ev.to || '', ev.amount || '', ev.tokenSymbol || '', ev.chain || '', ev.network || '', ev.status || '', meta]);
+          } catch (e1) {
+            tx = await contract.storeHash(eh, meta);
+          }
           const rc = await tx.wait();
           box.innerHTML = '<div class="result-box success">✅ 已写入以太坊合约<div class="result-row"><span class="result-label">交易哈希</span><span class="result-value">' + rc.hash + '</span></div><div class="result-row"><span class="result-label">区块</span><span class="result-value">' + rc.blockNumber + '</span></div></div>';
           this.showToast('以太坊存证成功');
