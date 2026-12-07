@@ -299,12 +299,16 @@
       <div class="card">
         <div class="card-title">🔐 生成证据哈希并存证</div>
         <div class="form-group">
-          <label>证据哈希（SHA-256 交易记录指纹）</label>
+          <label>存证哈希（证据指纹）</label>
           <input type="text" id="evidenceHash" placeholder="查询交易后自动生成" readonly>
+          <label style="display:flex; align-items:center; gap:8px; margin-top:8px; font-size:13px; color:var(--text-secondary); cursor:pointer;">
+            <input type="checkbox" id="useTxHash" onchange="app.onToggleTxHash()" style="width:auto; margin:0;">
+            直接使用「交易哈希」作为存证哈希（两者相同）
+          </label>
         </div>
         <div class="form-group">
-          <label>备注 / 元数据（可选）</label>
-          <input type="text" id="tronMeta" placeholder="例如：2026-11 收款凭证">
+          <label>交易摘要（写入链上元数据：付款地址 / 收款地址 / 转账金额）</label>
+          <input type="text" id="tronMeta" placeholder="查询交易后自动填充，可编辑">
         </div>
         <div class="contract-select">
           <div class="form-group" style="flex:1">
@@ -966,8 +970,10 @@ contract TronNotary {
         }
         for (const f of found) f.evHash = '0x' + this.sha256Hex(JSON.stringify(f.ev));
         this.lastEvidence = found[0].ev;
-        this.evidenceHash = found[0].evHash;
-        document.getElementById('evidenceHash').value = found[0].evHash;
+        const metaEl = document.getElementById('tronMeta');
+        if (metaEl) metaEl.value = this.buildSummary(found[0].ev);
+        this.evidenceHash = this.currentEvidenceHash();
+        document.getElementById('evidenceHash').value = this.evidenceHash;
         const multi = found.length > 1;
         box.innerHTML = found.map(f => {
           const ev = f.ev;
@@ -983,7 +989,7 @@ contract TronNotary {
             ['金额', ev.amount],
             ['代币合约', ev.tokenContract || '原生币'],
             ['代币符号', ev.tokenSymbol || '—'],
-            ['证据哈希', f.evHash]
+            ['SHA-256 指纹', f.evHash]
           ];
           return '<div class="result-box success" style="margin-bottom:10px">' +
             '<div style="font-weight:600;margin-bottom:6px">✅ ' + this.escapeHtml(ev.chain + ' · ' + ev.network) + '</div>' +
@@ -1008,27 +1014,50 @@ contract TronNotary {
           navigator.clipboard.writeText(el.textContent).then(() => this.showToast('已复制源码')).catch(() => this.showToast('复制失败', 'error'));
         } else { this.showToast('当前环境不支持复制', 'error'); }
       }
+      buildSummary(ev) {
+        if (!ev) return '';
+        return JSON.stringify({
+          chain: ev.chain, network: ev.network, testnet: ev.testnet,
+          type: ev.type, status: ev.status,
+          payer: ev.from, payee: ev.to, amount: ev.amount,
+          token: ev.tokenSymbol || 'native', tokenContract: ev.tokenContract || null,
+          block: ev.blockNumber, time: ev.timestamp, txHash: ev.txHash
+        });
+      }
+      currentEvidenceHash() {
+        if (!this.lastEvidence) return this.evidenceHash || '';
+        const useTx = document.getElementById('useTxHash') && document.getElementById('useTxHash').checked;
+        return useTx ? this.lastEvidence.txHash : ('0x' + this.sha256Hex(JSON.stringify(this.lastEvidence)));
+      }
+      onToggleTxHash() {
+        if (!this.lastEvidence) { this.showToast('请先查询交易', 'error'); return; }
+        const v = this.currentEvidenceHash();
+        this.evidenceHash = v;
+        document.getElementById('evidenceHash').value = v;
+        this.showToast(document.getElementById('useTxHash').checked ? '存证哈希 = 交易哈希' : '已改用 SHA-256 证据哈希');
+      }
       copyEvidenceHash() {
-        const v = this.evidenceHash || document.getElementById('evidenceHash').value;
-        if (!v) { this.showToast('暂无证据哈希，请先查询交易', 'error'); return; }
+        const v = this.currentEvidenceHash() || document.getElementById('evidenceHash').value;
+        if (!v) { this.showToast('暂无存证哈希，请先查询交易', 'error'); return; }
         if (navigator.clipboard) {
-          navigator.clipboard.writeText(v).then(() => this.showToast('已复制证据哈希')).catch(() => this.showToast('复制失败', 'error'));
+          navigator.clipboard.writeText(v).then(() => this.showToast('已复制存证哈希')).catch(() => this.showToast('复制失败', 'error'));
         } else { this.showToast('当前环境不支持复制', 'error'); }
       }
       async storeEvidenceOnTron() {
-        if (!this.evidenceHash) { this.showToast('请先查询交易生成证据哈希', 'error'); return; }
+        const eh = this.currentEvidenceHash();
+        if (!eh) { this.showToast('请先查询交易生成存证哈希', 'error'); return; }
         if (!window.tronWeb || !window.tronWeb.defaultAddress || !window.tronWeb.defaultAddress.base58) {
           this.showToast('请安装并登录 TronLink 波场钱包', 'error'); return;
         }
         const c = document.getElementById('tronContract').value.trim();
         if (!c) { this.showToast('请填写波场存证合约地址', 'error'); return; }
-        const meta = document.getElementById('tronMeta').value.trim() || ('TRON tx ' + (this.lastEvidence ? this.lastEvidence.txHash : ''));
+        const meta = document.getElementById('tronMeta').value.trim() || this.buildSummary(this.lastEvidence);
         const box = document.getElementById('tronStoreResult');
         box.innerHTML = '<div class="result-box">⏳ 正在调用波场合约…</div>';
         try {
           const abi = [{ inputs: [{ name: '_hash', type: 'string' }, { name: '_metadata', type: 'string' }], name: 'storeHash', outputs: [], stateMutability: 'nonpayable', type: 'function' }];
           const contract = await window.tronWeb.contract(abi, c);
-          const txid = await contract.storeHash(this.evidenceHash, meta).send({ feeLimit: 100000000 });
+          const txid = await contract.storeHash(eh, meta).send({ feeLimit: 100000000 });
           const id = (typeof txid === 'string') ? txid : (txid && txid.txid) ? txid.txid : JSON.stringify(txid);
           box.innerHTML = '<div class="result-box success">✅ 已提交波场存证<div class="result-row"><span class="result-label">交易ID</span><span class="result-value">' + this.escapeHtml(id) + '</span></div></div>';
           this.showToast('波场存证已提交');
@@ -1038,16 +1067,17 @@ contract TronNotary {
         }
       }
       async storeEvidenceOnEVM() {
-        if (!this.evidenceHash) { this.showToast('请先查询交易生成证据哈希', 'error'); return; }
+        const eh = this.currentEvidenceHash();
+        if (!eh) { this.showToast('请先查询交易生成存证哈希', 'error'); return; }
         if (!this.signer) { this.showToast('请先连接 MetaMask 钱包', 'error'); return; }
         const addr = document.getElementById('tronEvmContract').value.trim();
         if (!addr) { this.showToast('请填写以太坊存证合约地址', 'error'); return; }
-        const meta = document.getElementById('tronMeta').value.trim() || ('TRON tx ' + (this.lastEvidence ? this.lastEvidence.txHash : ''));
+        const meta = document.getElementById('tronMeta').value.trim() || this.buildSummary(this.lastEvidence);
         const box = document.getElementById('tronStoreResult');
         box.innerHTML = '<div class="result-box">⏳ 正在提交以太坊交易…</div>';
         try {
           const contract = new ethers.Contract(addr, ABI, this.signer);
-          const tx = await contract.storeHash(this.evidenceHash, meta);
+          const tx = await contract.storeHash(eh, meta);
           const rc = await tx.wait();
           box.innerHTML = '<div class="result-box success">✅ 已写入以太坊合约<div class="result-row"><span class="result-label">交易哈希</span><span class="result-value">' + rc.hash + '</span></div><div class="result-row"><span class="result-label">区块</span><span class="result-value">' + rc.blockNumber + '</span></div></div>';
           this.showToast('以太坊存证成功');
