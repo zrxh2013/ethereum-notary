@@ -193,7 +193,7 @@
       <button class="tab" onclick="app.switchTab('verify')">🔍 验证哈希</button>
       <button class="tab" onclick="app.switchTab('records')">📋 我的存证</button>
       <button class="tab" onclick="app.switchTab('favorites')">⭐ 合约收藏夹</button>
-      <button class="tab" onclick="app.switchTab('tron')">🌐 波场链存证</button>
+      <button class="tab" onclick="app.switchTab('tron')">🌐 多链交易存证</button>
       <button class="tab" onclick="app.switchTab('deploy')">🚀 合约代码</button>
     </div>
 
@@ -287,12 +287,12 @@
     <!-- 波场链存证 -->
     <div class="panel" id="panel-tron">
       <div class="card">
-        <div class="card-title">🌐 查询波场链交易</div>
+        <div class="card-title">🔍 智能多链交易查询（含测试网）</div>
         <div class="form-group">
-          <label>波场（TRON）交易哈希</label>
-          <input type="text" id="tronTxHash" placeholder="输入 64 位 TRON 交易哈希，例如 25f0331d...">
+          <label>交易哈希（任意链，自动识别）</label>
+          <input type="text" id="tronTxHash" placeholder="粘贴交易哈希：自动识别 TRON / Ethereum / BSC / Polygon / Arbitrum / Optimism 及测试网">
         </div>
-        <button class="btn btn-primary" onclick="app.queryTronTx()">🔎 查询交易</button>
+        <button class="btn btn-primary" onclick="app.smartQueryTx()">🔎 智能识别并查询</button>
         <div id="tronTxResult"></div>
       </div>
 
@@ -325,7 +325,7 @@
         </div>
         <div id="tronStoreResult"></div>
         <div class="result-box" style="margin-top:12px; color:var(--text-secondary); font-size:12px;">
-          说明：查询通过 TronGrid 公共接口获取真实链上记录，把交易关键字段（哈希、区块、时间、收发地址、金额、状态）拼成证据 JSON，再计算 SHA-256 指纹上链存证。链上只保存指纹、不保存原文，保护隐私。
+          说明：粘贴交易哈希后，自动并行探测 TRON / Ethereum / BNB Chain / Polygon / Arbitrum / Optimism 的主网与测试网（Nile、Shasta、Sepolia、BSC 测试网、Amoy），命中后自动识别原生币或任意 ERC20/TRC20 代币（读取 symbol/decimals）。随后把关键字段拼成证据 JSON 计算 SHA-256 指纹上链存证，链上只存指纹、不存原文。
         </div>
       </div>
     </div>
@@ -791,7 +791,130 @@ contract TronNotary {
         full.set(c2.slice(0, 4), payload.length);
         return this.base58Encode(full);
       }
-      async buildTronEvidence(hash, tx, info) {
+      // ===== 多链智能交易查询（主网 + 测试网，全部代币） =====
+      getChains() {
+        return [
+          { kind: 'tron', chain: 'TRON', network: '主网', testnet: false, api: 'https://api.trongrid.io' },
+          { kind: 'tron', chain: 'TRON', network: 'Nile 测试网', testnet: true, api: 'https://nile.trongrid.io' },
+          { kind: 'tron', chain: 'TRON', network: 'Shasta 测试网', testnet: true, api: 'https://api.shasta.trongrid.io' },
+          { kind: 'evm', chain: 'Ethereum', network: '主网', testnet: false, rpc: 'https://ethereum-rpc.publicnode.com', native: 'ETH' },
+          { kind: 'evm', chain: 'BNB Chain', network: '主网', testnet: false, rpc: 'https://bsc-rpc.publicnode.com', native: 'BNB' },
+          { kind: 'evm', chain: 'Polygon', network: '主网', testnet: false, rpc: 'https://polygon-bor-rpc.publicnode.com', native: 'POL' },
+          { kind: 'evm', chain: 'Arbitrum', network: '主网', testnet: false, rpc: 'https://arbitrum-one-rpc.publicnode.com', native: 'ETH' },
+          { kind: 'evm', chain: 'Optimism', network: '主网', testnet: false, rpc: 'https://optimism-rpc.publicnode.com', native: 'ETH' },
+          { kind: 'evm', chain: 'Ethereum', network: 'Sepolia 测试网', testnet: true, rpc: 'https://ethereum-sepolia-rpc.publicnode.com', native: 'ETH' },
+          { kind: 'evm', chain: 'BNB Chain', network: '测试网', testnet: true, rpc: 'https://bsc-testnet-rpc.publicnode.com', native: 'tBNB' },
+          { kind: 'evm', chain: 'Polygon', network: 'Amoy 测试网', testnet: true, rpc: 'https://polygon-amoy-bor-rpc.publicnode.com', native: 'POL' }
+        ];
+      }
+      async rpcCall(url, method, params) {
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+        const j = await res.json();
+        if (j.error) throw new Error(j.error.message || 'RPC error');
+        return j.result;
+      }
+      decodeAbiString(hex) {
+        if (!hex || hex === '0x') return '';
+        const h = hex.replace(/^0x/, '');
+        if (h.length === 64) {
+          let s = '';
+          for (let i = 0; i < h.length; i += 2) { const b = parseInt(h.substr(i, 2), 16); if (b) s += String.fromCharCode(b); }
+          return s;
+        }
+        try {
+          const offset = parseInt(h.substr(0, 64), 16);
+          const len = parseInt(h.substr(offset * 2, 64), 16);
+          const dataHex = h.substr(offset * 2 + 64, len * 2);
+          let s = '';
+          for (let i = 0; i < dataHex.length; i += 2) s += String.fromCharCode(parseInt(dataHex.substr(i, 2), 16));
+          return s;
+        } catch (e) { return ''; }
+      }
+      formatAmount(rawBig, decimals) {
+        if (decimals == null) return rawBig.toString();
+        const d = Number(decimals), s = rawBig.toString();
+        if (d === 0) return s;
+        if (s.length <= d) {
+          const frac = s.padStart(d, '0').replace(/0+$/, '');
+          return frac ? '0.' + frac : '0';
+        }
+        const intPart = s.slice(0, s.length - d);
+        const frac = s.slice(s.length - d).replace(/0+$/, '');
+        return frac ? intPart + '.' + frac : intPart;
+      }
+      async resolveEvmToken(rpc, token) {
+        try {
+          const sym = await this.rpcCall(rpc, 'eth_call', [{ to: token, data: '0x95d89b41' }, 'latest']);
+          const dec = await this.rpcCall(rpc, 'eth_call', [{ to: token, data: '0x313ce567' }, 'latest']);
+          return { symbol: this.decodeAbiString(sym) || '', decimals: dec && dec !== '0x' ? parseInt(dec, 16) : null };
+        } catch (e) { return { symbol: '', decimals: null }; }
+      }
+      async resolveTronToken(api, token) {
+        try {
+          const call = async (sel) => {
+            const res = await fetch(api + '/wallet/triggerconstantcontract', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ owner_address: token, contract_address: token, function_selector: sel, parameter: '', visible: true }) });
+            const j = await res.json();
+            return (j.constant_result && j.constant_result[0]) || '';
+          };
+          const sym = await call('symbol()');
+          const dec = await call('decimals()');
+          return { symbol: this.decodeAbiString(sym), decimals: dec ? parseInt(dec, 16) : null };
+        } catch (e) { return { symbol: '', decimals: null }; }
+      }
+      async detectEvm(cfg, hash) {
+        try {
+          const [tx, rc] = await Promise.all([
+            this.rpcCall(cfg.rpc, 'eth_getTransactionByHash', [hash]),
+            this.rpcCall(cfg.rpc, 'eth_getTransactionReceipt', [hash])
+          ]);
+          if (!tx) return null;
+          const status = rc && rc.status ? (parseInt(rc.status, 16) === 1 ? 'SUCCESS' : 'FAILED') : 'UNKNOWN';
+          const blockNumber = tx.blockNumber ? parseInt(tx.blockNumber, 16) : null;
+          let timestamp = null;
+          if (tx.blockNumber) {
+            try { const blk = await this.rpcCall(cfg.rpc, 'eth_getBlockByNumber', [tx.blockNumber, false]); if (blk && blk.timestamp) timestamp = new Date(parseInt(blk.timestamp, 16) * 1000).toISOString(); } catch (e) {}
+          }
+          let from = tx.from || '', to = tx.to || '', amount = '', type = 'ContractCall', token = null, symbol = cfg.native, decimals = null;
+          const value = tx.value && tx.value !== '0x' ? BigInt(tx.value) : BigInt(0);
+          const TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+          let transferLog = null;
+          for (const lg of (rc && rc.logs ? rc.logs : [])) {
+            if (lg.topics && lg.topics[0] && lg.topics[0].toLowerCase() === TRANSFER && lg.topics.length >= 3) { transferLog = lg; break; }
+          }
+          if (transferLog) {
+            type = 'TokenTransfer';
+            token = transferLog.address;
+            from = '0x' + transferLog.topics[1].slice(-40);
+            to = '0x' + transferLog.topics[2].slice(-40);
+            const raw = BigInt(transferLog.data);
+            const info = await this.resolveEvmToken(cfg.rpc, token);
+            symbol = info.symbol || ''; decimals = info.decimals;
+            amount = this.formatAmount(raw, decimals) + (symbol ? ' ' + symbol : '');
+          } else if (value > 0) {
+            type = 'NativeTransfer';
+            amount = this.formatAmount(value, 18) + ' ' + cfg.native;
+          } else {
+            type = 'ContractCall';
+            to = tx.to || '';
+            token = tx.to;
+            const info = await this.resolveEvmToken(cfg.rpc, tx.to);
+            symbol = info.symbol || ''; decimals = info.decimals;
+            amount = symbol ? '(调用 ' + symbol + ' 合约)' : '(合约调用)';
+          }
+          return { chain: cfg.chain, network: cfg.network, testnet: cfg.testnet, txHash: hash, blockNumber, timestamp, status, type, from, to, amount, tokenContract: token, tokenSymbol: symbol, decimals };
+        } catch (e) { return null; }
+      }
+      async detectTron(cfg, hash) {
+        try {
+          const [txRes, infoRes] = await Promise.all([
+            fetch(cfg.api + '/wallet/gettransactionbyid', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: hash, visible: true }) }).then(r => r.json()),
+            fetch(cfg.api + '/wallet/gettransactioninfobyid', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: hash }) }).then(r => r.json())
+          ]);
+          if (!txRes || (!txRes.raw && !txRes.raw_data)) return null;
+          return await this.buildTronEvidence(hash, txRes, infoRes, cfg);
+        } catch (e) { return null; }
+      }
+      async buildTronEvidence(hash, tx, info, cfg) {
         const raw = tx.raw_data || tx.raw || {};
         const c = (raw.contract && raw.contract[0]) || {};
         const type = c.type || 'Unknown';
@@ -799,56 +922,57 @@ contract TronNotary {
         const ts = raw.timestamp ? new Date(Number(raw.timestamp)) : null;
         const blockNumber = info.blockNumber || null;
         const status = (info.receipt && info.receipt.result) || info.result || 'UNKNOWN';
-        let from = val.owner_address || '';
-        let to = '', amount = '', token = null;
+        let from = val.owner_address || '', to = '', amount = '', token = null, symbol = 'TRX', decimals = 6;
         if (type === 'TransferContract') {
           to = val.to_address || '';
-          amount = (val.amount != null ? (Number(val.amount) / 1e6) : 0) + ' TRX';
+          amount = this.formatAmount(BigInt(val.amount != null ? val.amount : 0), 6) + ' TRX';
         } else if (type === 'TriggerSmartContract') {
           token = val.contract_address || '';
           const TRANSFER = 'ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
           let found = null;
           for (const lg of (info.log || [])) {
             const t0 = (lg.topics && lg.topics[0]) || '';
-            if (t0 === TRANSFER && lg.topics.length >= 3) {
-              found = { fromHex: '41' + lg.topics[1].slice(-40), toHex: '41' + lg.topics[2].slice(-40), data: lg.data || '' };
-              break;
-            }
+            if (t0 === TRANSFER && lg.topics.length >= 3) { found = { fromHex: '41' + lg.topics[1].slice(-40), toHex: '41' + lg.topics[2].slice(-40), data: lg.data || '' }; break; }
           }
+          const tinfo = await this.resolveTronToken(cfg.api, token);
+          symbol = tinfo.symbol || ''; decimals = tinfo.decimals;
           if (found) {
             from = await this.tronHexToBase58(found.fromHex);
             to = await this.tronHexToBase58(found.toHex);
             const rawAmt = found.data ? BigInt('0x' + found.data) : BigInt(0);
-            const isUSDT = (token === 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t');
-            amount = isUSDT ? (Number(rawAmt) / 1e6) + ' USDT' : rawAmt.toString();
+            amount = this.formatAmount(rawAmt, decimals) + (symbol ? ' ' + symbol : '');
           } else {
-            to = token; amount = '(合约调用)';
+            to = token; amount = symbol ? '(调用 ' + symbol + ' 合约)' : '(合约调用)';
           }
         }
-        return {
-          chain: 'TRON', network: 'mainnet', txHash: hash,
-          blockNumber: blockNumber, timestamp: ts ? ts.toISOString() : null,
-          status: status, type: type, from: from, to: to, amount: amount,
-          tokenContract: token
-        };
+        return { chain: cfg.chain, network: cfg.network, testnet: cfg.testnet, txHash: hash, blockNumber, timestamp: ts ? ts.toISOString() : null, status, type, from, to, amount, tokenContract: token, tokenSymbol: symbol, decimals };
       }
-      async queryTronTx() {
+      async smartQueryTx() {
         const hash = document.getElementById('tronTxHash').value.trim();
         const box = document.getElementById('tronTxResult');
         if (!/^[0-9a-fA-F]{64}$/.test(hash)) { this.showToast('请输入正确的 64 位交易哈希', 'error'); return; }
-        box.innerHTML = '<div class="result-box">🔎 正在查询 TronGrid…</div>';
-        try {
-          const [txRes, infoRes] = await Promise.all([
-            fetch('https://api.trongrid.io/wallet/gettransactionbyid', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: hash, visible: true }) }).then(r => r.json()),
-            fetch('https://api.trongrid.io/wallet/gettransactioninfobyid', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value: hash }) }).then(r => r.json())
-          ]);
-          if (!txRes || (!txRes.raw && !txRes.raw_data)) { box.innerHTML = '<div class="result-box error">❌ 未找到该交易（哈希错误或非主网交易）</div>'; return; }
-          const ev = await this.buildTronEvidence(hash, txRes, infoRes);
-          this.lastEvidence = ev;
-          const evHash = '0x' + await this.sha256Hex(JSON.stringify(ev));
-          this.evidenceHash = evHash;
-          document.getElementById('evidenceHash').value = evHash;
+        box.innerHTML = '<div class="result-box">🔎 正在智能识别多链（主网 + 测试网）…</div>';
+        const chains = this.getChains();
+        const settled = await Promise.allSettled(chains.map(cfg => cfg.kind === 'tron' ? this.detectTron(cfg, hash) : this.detectEvm(cfg, hash)));
+        const found = [];
+        let errCount = 0;
+        settled.forEach((r, i) => {
+          if (r.status === 'fulfilled' && r.value) found.push({ cfg: chains[i], ev: r.value });
+          else if (r.status === 'rejected') errCount++;
+        });
+        if (found.length === 0) {
+          box.innerHTML = '<div class="result-box error">❌ 未在任何已支持的链上找到该交易' + (errCount ? '（部分节点无响应，可重试）' : '') + '</div>';
+          return;
+        }
+        for (const f of found) f.evHash = '0x' + this.sha256Hex(JSON.stringify(f.ev));
+        this.lastEvidence = found[0].ev;
+        this.evidenceHash = found[0].evHash;
+        document.getElementById('evidenceHash').value = found[0].evHash;
+        const multi = found.length > 1;
+        box.innerHTML = found.map(f => {
+          const ev = f.ev;
           const rows = [
+            ['链 / 网络', ev.chain + ' · ' + ev.network + (ev.testnet ? '（测试网）' : '（主网）')],
             ['交易哈希', ev.txHash],
             ['类型', ev.type],
             ['状态', ev.status],
@@ -857,16 +981,15 @@ contract TronNotary {
             ['发送方', ev.from],
             ['接收方', ev.to],
             ['金额', ev.amount],
-            ['代币合约', ev.tokenContract || '—'],
-            ['证据哈希', evHash]
+            ['代币合约', ev.tokenContract || '原生币'],
+            ['代币符号', ev.tokenSymbol || '—'],
+            ['证据哈希', f.evHash]
           ];
-          box.innerHTML = '<div class="result-box success">' + rows.map(([k, v]) =>
-            '<div class="result-row"><span class="result-label">' + k + '</span><span class="result-value">' + this.escapeHtml(String(v == null ? '—' : v)) + '</span></div>'
-          ).join('') + '</div>';
-          this.showToast('交易查询成功，证据哈希已生成');
-        } catch (e) {
-          box.innerHTML = '<div class="result-box error">❌ 查询失败: ' + this.escapeHtml(e.message || String(e)) + '</div>';
-        }
+          return '<div class="result-box success" style="margin-bottom:10px">' +
+            '<div style="font-weight:600;margin-bottom:6px">✅ ' + this.escapeHtml(ev.chain + ' · ' + ev.network) + '</div>' +
+            rows.map(([k, v]) => '<div class="result-row"><span class="result-label">' + k + '</span><span class="result-value">' + this.escapeHtml(String(v == null ? '—' : v)) + '</span></div>').join('') + '</div>';
+        }).join('');
+        this.showToast(multi ? ('识别到 ' + found.length + ' 条链存在该交易') : '查询成功，证据哈希已生成');
       }
       async connectTron() {
         if (!window.tronWeb || !window.tronWeb.defaultAddress || !window.tronWeb.defaultAddress.base58) {
