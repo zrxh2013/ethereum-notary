@@ -876,10 +876,10 @@ contract TronNotary {
         if (j.error) throw new Error(j.error.message || 'RPC error');
         return j.result;
       }
-      async retryAsync(fn, tries = 3, delay = 250) {
+      async retryAsync(fn, tries = 4, delay = 400) {
         for (let i = 0; i < tries; i++) {
           try { const v = await fn(); if (v) return v; } catch (e) {}
-          if (i < tries - 1) await new Promise(r => setTimeout(r, delay));
+          if (i < tries - 1) await new Promise(r => setTimeout(r, delay * (i + 1)));
         }
         return null;
       }
@@ -928,7 +928,14 @@ contract TronNotary {
           });
           const sym = (await call('symbol()')) || '';
           const dec = (await call('decimals()')) || '';
-          return { symbol: this.decodeAbiString(sym), decimals: dec ? parseInt(dec, 16) : null };
+          const symbol = this.decodeAbiString(sym);
+          let decimals = dec ? parseInt(dec, 16) : null;
+          if (decimals === null && symbol) {
+            // 波场常见代币精度兜底（decimals 调用偶发被限流时保证金额正确显示）
+            const tronDecimals = { USDT: 6, USDC: 6, WTRX: 6, USDD: 18, TUSD: 18, USDJ: 18, JST: 18, BTT: 18, SUN: 18, NFT: 18 };
+            if (tronDecimals[symbol] !== undefined) decimals = tronDecimals[symbol];
+          }
+          return { symbol, decimals };
         } catch (e) { return { symbol: '', decimals: null }; }
       }
       async detectEvm(cfg, hash) {
