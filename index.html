@@ -324,6 +324,7 @@
         <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:14px;">
           <button class="btn btn-secondary" onclick="app.connectTron()">🔗 连接波场钱包</button>
           <button class="btn btn-secondary" onclick="app.copyEvidenceHash()">📋 复制证据哈希</button>
+          <button class="btn btn-secondary" onclick="app.generateEvidencePDF()">🧾 生成存证 PDF 凭证</button>
           <button class="btn btn-success" onclick="app.storeEvidenceOnTron()">🌐 存到波场合约</button>
           <button class="btn btn-primary" onclick="app.storeEvidenceOnEVM()">💾 存到以太坊合约</button>
         </div>
@@ -1173,6 +1174,113 @@ contract TronNotary {
           box.innerHTML = '<div class="result-box error">❌ 失败: ' + this.escapeHtml(e.reason || e.message || String(e)) + '</div>';
           this.showToast('存证失败', 'error');
         }
+      }
+
+      // ===== 一键生成存证 PDF 凭证 =====
+      loadScript(src) {
+        return new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('脚本加载失败: ' + src));
+          document.head.appendChild(s);
+        });
+      }
+      buildCertificateNode(ev, evHash, meta) {
+        const rows = [
+          ['区块链 / 网络', (ev.chain || '—') + ' · ' + (ev.network || '—') + (ev.testnet ? '（测试网）' : '（主网）')],
+          ['交易哈希', ev.txHash || '—'],
+          ['交易类型', ev.type || '—'],
+          ['交易状态', ev.status || '—'],
+          ['区块高度', ev.blockNumber != null ? String(ev.blockNumber) : '—'],
+          ['交易时间', ev.timestamp || '—'],
+          ['付款地址', ev.from || '—'],
+          ['收款地址', ev.to || '—'],
+          ['转账金额', ev.amount || '—'],
+          ['代币符号', ev.tokenSymbol || '原生币'],
+          ['代币合约', ev.tokenContract || '原生币（无合约地址）']
+        ];
+        const rowHtml = rows.map(([k, v]) =>
+          '<tr><td style="padding:8px 12px;border:1px solid #d7dce5;background:#f6f8fb;color:#475569;font-size:12px;width:120px;text-align:left;">' + this.escapeHtml(k) + '</td>' +
+          '<td style="padding:8px 12px;border:1px solid #d7dce5;color:#111827;font-size:12px;word-break:break-all;">' + this.escapeHtml(String(v)) + '</td></tr>'
+        ).join('');
+        const metaText = meta && meta.trim ? meta.trim() : '';
+        return '<div id="__cert" style="width:760px;padding:36px 40px;background:#ffffff;color:#111827;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,\'PingFang SC\',\'Microsoft YaHei\',sans-serif;box-sizing:border-box;">' +
+          '<div style="display:flex;align-items:center;gap:12px;border-bottom:3px solid #2563eb;padding-bottom:14px;">' +
+            '<div style="width:44px;height:44px;border-radius:10px;background:linear-gradient(135deg,#627eea,#8b5cf6);color:#fff;display:flex;align-items:center;justify-content:center;font-size:22px;">⛓</div>' +
+            '<div><div style="font-size:22px;font-weight:700;letter-spacing:1px;">区块链存证凭证</div>' +
+            '<div style="font-size:11px;color:#64748b;margin-top:2px;letter-spacing:0.5px;">BLOCKCHAIN NOTARIZATION CERTIFICATE</div></div>' +
+          '</div>' +
+          '<table style="border-collapse:collapse;width:100%;margin-top:20px;">' + rowHtml + '</table>' +
+          '<div style="margin-top:18px;padding:14px 16px;border:1px dashed #2563eb;border-radius:8px;background:#f0f6ff;">' +
+            '<div style="font-size:12px;color:#475569;margin-bottom:6px;">存证哈希（证据指纹 SHA-256）</div>' +
+            '<div style="font-size:13px;color:#1d4ed8;font-weight:600;word-break:break-all;font-family:ui-monospace,Menlo,Consolas,monospace;">' + this.escapeHtml(evHash || '—') + '</div>' +
+          '</div>' +
+          (metaText ? '<div style="margin-top:14px;"><div style="font-size:12px;color:#475569;margin-bottom:4px;">交易摘要</div><div style="font-size:11px;color:#334155;word-break:break-all;line-height:1.6;">' + this.escapeHtml(metaText) + '</div></div>' : '') +
+          '<div style="margin-top:22px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:10.5px;color:#64748b;line-height:1.7;">' +
+            '生成时间：' + new Date().toLocaleString('zh-CN') + '<br>' +
+            '说明：本凭证由链上交易数据自动生成，仅作留档与核对参考；链上合约仅保存哈希指纹（不存原文），最终以链上记录为准。' +
+          '</div>' +
+        '</div>';
+      }
+      async generateEvidencePDF() {
+        const ev = this.lastEvidence;
+        if (!ev) { this.showToast('请先查询交易生成存证信息', 'error'); return; }
+        const evHash = this.currentEvidenceHash() || this.evidenceHash || '';
+        const meta = (document.getElementById('tronMeta') && document.getElementById('tronMeta').value.trim()) || this.buildSummary(ev);
+        const node = document.createElement('div');
+        node.style.position = 'fixed'; node.style.left = '-10000px'; node.style.top = '0'; node.style.zIndex = '-1';
+        node.innerHTML = this.buildCertificateNode(ev, evHash, meta);
+        document.body.appendChild(node);
+        this.showToast('正在生成 PDF…');
+        try {
+          const ok = await this.tryRenderPdf(node, ev);
+          if (!ok) this.printCertificate(node);
+        } catch (e) {
+          this.printCertificate(node);
+        } finally {
+          setTimeout(() => { if (node.parentNode) node.parentNode.removeChild(node); }, 1500);
+        }
+      }
+      async tryRenderPdf(node, ev) {
+        try {
+          if (!this._pdfLibsReady) {
+            if (!window.html2canvas) await this.loadScript('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js');
+            if (!window.jspdf && !window.jsPDF) await this.loadScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js');
+            this._pdfLibsReady = !!(window.html2canvas && (window.jspdf || window.jsPDF));
+          }
+          if (!window.html2canvas) return false;
+          const canvas = await window.html2canvas(node, { scale: 2, backgroundColor: '#ffffff', useCORS: true });
+          const jsPDFCtor = (window.jspdf && window.jspdf.jsPDF) || window.jsPDF;
+          if (!jsPDFCtor) return false;
+          const pdf = new jsPDFCtor({ unit: 'mm', format: 'a4' });
+          const pw = pdf.internal.pageSize.getWidth();
+          const ph = pdf.internal.pageSize.getHeight();
+          const margin = 12;
+          const maxW = pw - margin * 2;
+          let imgW = maxW;
+          let imgH = canvas.height * imgW / canvas.width;
+          const maxH = ph - margin * 2;
+          if (imgH > maxH) { imgH = maxH; imgW = canvas.width * imgH / canvas.height; }
+          const x = (pw - imgW) / 2;
+          pdf.addImage(canvas.toDataURL('image/png'), 'PNG', x, margin, imgW, imgH);
+          const safe = (s) => String(s || '').replace(/[^\w\u4e00-\u9fa5-]/g, '');
+          const name = '存证凭证_' + safe(ev.chain) + '_' + safe((ev.txHash || '').slice(0, 10)) + '.pdf';
+          pdf.save(name);
+          this.showToast('PDF 凭证已生成');
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+      printCertificate(node) {
+        const w = window.open('', '_blank');
+        if (!w) { this.showToast('浏览器拦截了弹窗，请允许后重试', 'error'); return; }
+        w.document.write('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>区块链存证凭证</title>' +
+          '<style>@page{size:A4;margin:12mm;}body{margin:0;background:#fff;display:flex;justify-content:center;}</style>' +
+          '</head><body>' + node.innerHTML + '</body></html>');
+        w.document.close();
+        w.focus();
+        setTimeout(() => { try { w.print(); } catch (e) {} }, 400);
+        this.showToast('请在打印窗口选择「另存为 PDF」');
       }
 
       shortAddr(addr) { return addr.slice(0,6) + '...' + addr.slice(-4); }
